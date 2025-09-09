@@ -28,7 +28,7 @@ public class AdminCategoriesController(AppDbContext db, IMemoryCache cache, ILog
         var categories = await query
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
-            .Select(c => new CategoryDTO(c.Id, c.Name))
+            .Select(c => new CategoryDTO(c.Id, c.Name, c.ImageUrl, c.Description))
             .ToListAsync();
 
         return Ok(new { 
@@ -46,7 +46,7 @@ public class AdminCategoriesController(AppDbContext db, IMemoryCache cache, ILog
         var category = await db.Categories
             .AsNoTracking()
             .Where(c => c.Id == id)
-            .Select(c => new CategoryDTO(c.Id, c.Name))
+            .Select(c => new CategoryDTO(c.Id, c.Name, c.ImageUrl, c.Description))
             .FirstOrDefaultAsync();
 
         return category is null ? NotFound() : Ok(category);

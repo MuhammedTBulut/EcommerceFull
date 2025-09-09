@@ -5,6 +5,7 @@ using System.Security.Claims;
 using ECommerce.Infrastructure.Data;
 using ECommerce.Domain.Models;
 using ECommerce.Application.DTOs;
+using ECommerce.Domain.Enums;
 
 namespace ECommerce.API.Controllers;
 
@@ -40,6 +41,15 @@ public class OrdersController(AppDbContext db) : ControllerBase
                 Quantity = x.Quantity
             }).ToList()
         };
+
+        // TotalAmount hesapla
+        order.TotalAmount = 0m;
+        foreach (var oi in order.Items)
+        {
+            var p = await db.Products.FindAsync(oi.ProductId);
+            oi.UnitPrice = p!.Price; // set unit price snapshot
+            order.TotalAmount += p.Price * oi.Quantity;
+        }
 
         db.Orders.Add(order);
 
@@ -99,5 +109,41 @@ public class OrdersController(AppDbContext db) : ControllerBase
         );
 
         return Ok(dto);
+    }
+
+    // ADMIN: list all orders with customer name
+    [Authorize(Roles = "Admin")]
+    [HttpGet("admin/all")]
+    public async Task<ActionResult> GetAllOrdersForAdmin([FromQuery] int page = 1, [FromQuery] int pageSize = 25)
+    {
+        var totalCount = await db.Orders.CountAsync();
+        
+        var list = await db.Orders
+            .Include(o => o.User)
+            .Include(o => o.Items).ThenInclude(i => i.Product)
+            .OrderByDescending(o => o.CreatedAt)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .Select(o => new {
+                id = o.Id,
+                userName = o.User.FullName,
+                createdAt = o.CreatedAt,
+                total = o.TotalAmount != 0 ? o.TotalAmount : o.Items.Sum(i => i.Quantity * i.Product.Price),
+                status = o.Status.ToString()
+            })
+            .ToListAsync();
+        return Ok(new { data = list, total = totalCount });
+    }
+
+    // ADMIN: update status
+    [Authorize(Roles = "Admin")]
+    [HttpPut("{id}/status")]
+    public async Task<IActionResult> UpdateStatus(int id, [FromBody] OrderStatusUpdateDTO dto)
+    {
+        var order = await db.Orders.FindAsync(id);
+        if (order is null) return NotFound();
+        order.Status = dto.Status;
+        await db.SaveChangesAsync();
+        return NoContent();
     }
 }

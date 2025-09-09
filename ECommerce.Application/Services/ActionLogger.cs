@@ -11,7 +11,7 @@ public class ActionLoggerService(AppDbContext db) : IActionLogger
         var log = new ActionLog
         {
             UserId = userId,
-            ActionType = actionType,
+            Action = actionType,
             Description = description,
             Timestamp = DateTime.UtcNow
         };

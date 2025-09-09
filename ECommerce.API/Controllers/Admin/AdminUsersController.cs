@@ -14,7 +14,12 @@ public class AdminUsersController(AppDbContext db) : ControllerBase
 {
     // GET: /api/admin/users
     [HttpGet]
-    public async Task<IActionResult> GetUsers([FromQuery] int page = 1, [FromQuery] int pageSize = 10, [FromQuery] string? search = null)
+    public async Task<IActionResult> GetUsers(
+        [FromQuery] int page = 1, 
+        [FromQuery] int pageSize = 10, 
+        [FromQuery] string? search = null,
+        [FromQuery] string? role = null,
+        [FromQuery] bool? gender = null)
     {
         var query = db.Users.Include(u => u.Role).AsQueryable();
 
@@ -22,6 +27,18 @@ public class AdminUsersController(AppDbContext db) : ControllerBase
         if (!string.IsNullOrWhiteSpace(search))
         {
             query = query.Where(u => u.FullName.Contains(search) || u.Email.Contains(search));
+        }
+
+        // Apply role filter
+        if (!string.IsNullOrWhiteSpace(role))
+        {
+            query = query.Where(u => u.Role.Name == role);
+        }
+
+        // Apply gender filter
+        if (gender.HasValue)
+        {
+            query = query.Where(u => u.Gender == gender.Value);
         }
 
         var totalCount = await query.CountAsync();

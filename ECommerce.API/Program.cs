@@ -7,6 +7,10 @@ using System.Text;
 using ECommerce.Infrastructure.Data;
 using ECommerce.Application.Services.Interfaces;
 using ECommerce.Application.Services;
+using ECommerce.Domain.Models;
+using ECommerce.Domain.Enums;
+using Microsoft.AspNetCore.Identity;
+using ECommerce.API;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -37,7 +41,10 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
 // 3. Yetkilendirme
 builder.Services.AddAuthorization();
 
-// 4. CORS Ayarı (Next.js'den erişim için)
+// 4. Password Hasher servisi
+builder.Services.AddScoped<IPasswordHasher<User>, PasswordHasher<User>>();
+
+// 5. CORS Ayarı (Next.js'den erişim için)
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("AllowAll", policy =>
@@ -48,7 +55,7 @@ builder.Services.AddCors(options =>
     });
 });
 
-// 5. Swagger (API Dokümantasyonu + JWT desteği)
+// 6. Swagger (API Dokümantasyonu + JWT desteği)
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(config =>
 {
@@ -79,13 +86,13 @@ builder.Services.AddSwaggerGen(config =>
     });
 });
 
-// 6. MVC Controller desteği
+// 7. MVC Controller desteği
 builder.Services.AddControllers();
 
-// 7. Application Services (Password Validation)
+// 8. Application Services (Password Validation)
 builder.Services.AddScoped<IPasswordValidationService, PasswordValidationService>();
 
-// 8. Memory Cache for performance optimization
+// 9. Memory Cache for performance optimization
 builder.Services.AddMemoryCache();
 
 
@@ -104,12 +111,51 @@ app.UseSwaggerUI(config =>
     config.DocumentTitle = "ECommerce API Dökümantasyonu";
 });
 
-// 🔐 2. CORS → 3. Authentication → 4. Authorization
+// 🔐 2. Static Files → 3. CORS → 4. Authentication → 5. Authorization
+app.UseStaticFiles();
 app.UseCors("AllowAll");
 app.UseAuthentication();
 app.UseAuthorization();
 
 // 5. Controller route mapping
 app.MapControllers();
+
+// Seed admin user
+using (var scope = app.Services.CreateScope())
+{
+    var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+    var passwordHasher = scope.ServiceProvider.GetRequiredService<IPasswordHasher<User>>();
+    
+    // Create admin role if not exists
+    var adminRole = context.Roles.FirstOrDefault(r => r.Name == "Admin");
+    if (adminRole == null)
+    {
+        adminRole = new Role { Name = "Admin" };
+        context.Roles.Add(adminRole);
+        context.SaveChanges();
+    }
+    
+    // Create admin user if not exists
+    if (!context.Users.Any(u => u.Email == "admin@admin.com"))
+    {
+        var admin = new User
+        {
+            Email = "admin@admin.com",
+            FullName = "Admin User",
+            RoleId = adminRole.Id,
+            PasswordHash = ""
+        };
+        admin.PasswordHash = passwordHasher.HashPassword(admin, "admin123");
+        
+        context.Users.Add(admin);
+        context.SaveChanges();
+        
+        Console.WriteLine("✅ Admin user created: admin@admin.com / admin123");
+    }
+    
+    // Seed additional data
+    await SeedData.SeedAsync(context);
+    Console.WriteLine("✅ Seed data completed");
+}
 
 app.Run();

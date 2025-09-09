@@ -8,12 +8,14 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using ECommerce.Domain.Models;
 using ECommerce.Application.Services.Interfaces;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Authorization;
 
 namespace ECommerce.API.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
-public class AuthController(AppDbContext db, IConfiguration config, IPasswordValidationService passwordValidation) : ControllerBase
+public class AuthController(AppDbContext db, IConfiguration config, IPasswordValidationService passwordValidation, IPasswordHasher<User> passwordHasher) : ControllerBase
 {
     [HttpPost("login")]
     public async Task<IActionResult> Login([FromBody] LoginDTO dto)
@@ -34,8 +36,8 @@ public class AuthController(AppDbContext db, IConfiguration config, IPasswordVal
 
             Console.WriteLine($"✅ User found: {user.FullName}, Role: {user.Role?.Name}");
 
-            bool verifyResult = BCrypt.Net.BCrypt.Verify(dto.Password, user.PasswordHash);
-            if (!verifyResult)
+            var verifyResult = passwordHasher.VerifyHashedPassword(user, user.PasswordHash, dto.Password);
+            if (verifyResult == PasswordVerificationResult.Failed)
             {
                 Console.WriteLine($"❌ Password verification failed for: {dto.Email}");
                 return Unauthorized("Invalid credentials.");
@@ -150,7 +152,8 @@ public class AuthController(AppDbContext db, IConfiguration config, IPasswordVal
             }
 
             // Şifre hash'leme
-            var passwordHash = BCrypt.Net.BCrypt.HashPassword(dto.Password);
+            var newUser = new User { Email = dto.Email, FullName = dto.FullName };
+            var passwordHash = passwordHasher.HashPassword(newUser, dto.Password);
 
             // Customer rolünü bul
             var role = await db.Roles.FirstOrDefaultAsync(r => r.Name == "Customer");
@@ -164,18 +167,15 @@ public class AuthController(AppDbContext db, IConfiguration config, IPasswordVal
                 });
             }
 
-            // Yeni kullanıcı oluştur
-            var user = new User
-            {
-                FullName = dto.FullName.Trim(),
-                Email = dto.Email.Trim().ToLowerInvariant(),
-                PasswordHash = passwordHash,
-                RoleId = role.Id,
-                BirthDate = dto.BirthDate,
-                Gender = dto.Gender
-            };
+            // Yeni kullanıcı oluştur (update the existing newUser object)
+            newUser.FullName = dto.FullName.Trim();
+            newUser.Email = dto.Email.Trim().ToLowerInvariant();
+            newUser.PasswordHash = passwordHash;
+            newUser.RoleId = role.Id;
+            newUser.BirthDate = dto.BirthDate;
+            newUser.Gender = dto.Gender;
 
-            db.Users.Add(user);
+            db.Users.Add(newUser);
             await db.SaveChangesAsync();
 
             Console.WriteLine($"✅ New user registered successfully: {dto.Email}");
@@ -193,6 +193,75 @@ public class AuthController(AppDbContext db, IConfiguration config, IPasswordVal
             return StatusCode(500, new { 
                 message = "Kayıt sırasında bir hata oluştu. Lütfen daha sonra tekrar deneyin.",
                 errors = new List<string> { "Sistem hatası oluştu." },
+                success = false
+            });
+        }
+    }
+
+    [HttpPut("profile")]
+    [Authorize]
+    public async Task<IActionResult> UpdateProfile([FromBody] UpdateProfileDTO dto)
+    {
+        try
+        {
+            // Token'dan kullanıcı ID'sini al
+            var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier);
+            if (userIdClaim == null)
+            {
+                return Unauthorized(new { message = "Kullanıcı kimliği bulunamadı." });
+            }
+
+            if (!int.TryParse(userIdClaim.Value, out int userId))
+            {
+                return Unauthorized(new { message = "Geçersiz kullanıcı kimliği." });
+            }
+
+            var user = await db.Users.FindAsync(userId);
+            if (user == null)
+            {
+                return NotFound(new { message = "Kullanıcı bulunamadı." });
+            }
+
+            // Email değişikliği varsa, yeni email'in başka biri tarafından kullanılıp kullanılmadığını kontrol et
+            if (!string.IsNullOrEmpty(dto.Email) && dto.Email.Trim().ToLowerInvariant() != user.Email)
+            {
+                var emailExists = await db.Users.AnyAsync(u => u.Email == dto.Email.Trim().ToLowerInvariant() && u.Id != userId);
+                if (emailExists)
+                {
+                    return BadRequest(new { message = "Bu e-posta adresi zaten kullanılıyor." });
+                }
+                user.Email = dto.Email.Trim().ToLowerInvariant();
+            }
+
+            // Profil bilgilerini güncelle
+            if (!string.IsNullOrEmpty(dto.FullName))
+            {
+                user.FullName = dto.FullName.Trim();
+            }
+
+            if (!string.IsNullOrEmpty(dto.Phone))
+            {
+                user.Phone = dto.Phone.Trim();
+            }
+
+            await db.SaveChangesAsync();
+
+            return Ok(new { 
+                message = "Profil bilgileri başarıyla güncellendi.",
+                success = true,
+                user = new {
+                    id = user.Id,
+                    fullName = user.FullName,
+                    email = user.Email,
+                    phone = user.Phone
+                }
+            });
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"🚫 Profile update error: {ex.Message}");
+            return StatusCode(500, new { 
+                message = "Profil güncellenirken bir hata oluştu.",
                 success = false
             });
         }

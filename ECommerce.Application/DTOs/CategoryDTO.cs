@@ -5,5 +5,5 @@ using System.Threading.Tasks;
 
 namespace ECommerce.Application.DTOs
 {
-    public record CategoryDTO(int Id, string Name);
+    public record CategoryDTO(int Id, string Name, string? ImageUrl, string? Description);
 }
